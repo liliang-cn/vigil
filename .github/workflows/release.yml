@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 测试
+        run: make test
+
+      # 一个 universal 二进制同时覆盖 Apple Silicon 和 Intel，
+      # formula 那边就不用分 on_arm / on_intel 两份 URL。
+      - name: 构建 universal
+        run: make universal
+
+      - name: 打包
+        id: pack
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          cp .build/vigil-universal dist/vigil
+          chmod +x dist/vigil
+          tar -czf "vigil_${VERSION}_darwin_universal.tar.gz" -C dist vigil
+          SHA=$(shasum -a 256 "vigil_${VERSION}_darwin_universal.tar.gz" | cut -d' ' -f1)
+          echo "version=$VERSION"  >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA"       >> "$GITHUB_OUTPUT"
+          echo "SHA256: $SHA"
+
+      # sha256 直接写进 release notes，更新 formula 时不用自己去算。
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "vigil_${{ steps.pack.outputs.version }}_darwin_universal.tar.gz" \
+            --title "${GITHUB_REF_NAME}" \
+            --notes "更新 homebrew-tap 里的 Formula/vigil.rb：
+
+          version \"${{ steps.pack.outputs.version }}\"
+          sha256  \"${{ steps.pack.outputs.sha256 }}\""
