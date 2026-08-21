@@ -3,6 +3,7 @@ import Foundation
 import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
+import Security
 
 /// 读当前的电源与机身状态。只读，不做任何决策 —— 决策在 `Policy` 里，那边是纯函数。
 public enum Power {
@@ -70,12 +71,30 @@ public enum Power {
 
     // MARK: - 显示器
 
+    /// 当前进程所在的会话有没有图形访问权。
+    ///
+    /// **必须先问这个再碰 CoreGraphics。** 没有窗口服务器连接时
+    /// `CGGetOnlineDisplayList` 不是失败返回，而是**挂住** —— 而
+    /// `sudo brew services` 装出来的 LaunchDaemon 恰恰就没有图形会话，
+    /// 于是守护进程会在第一次读显示器时卡死，看上去像「装了但没生效」。
+    /// （brew test 的沙箱里也是这样，是它先把这个问题炸出来的。）
+    ///
+    /// `SessionGetInfo` 走的是审计会话，不碰窗口服务器，所以问它是安全的。
+    private static func hasGraphicSession() -> Bool {
+        var sessionID = SecuritySessionId(0)
+        var attributes = SessionAttributeBits(rawValue: 0)
+        guard SessionGetInfo(callerSecuritySession, &sessionID, &attributes) == errSessionSuccess
+        else { return false }
+        return attributes.contains(.sessionHasGraphicAccess)
+    }
+
     /// 外接显示器数量。
     ///
-    /// 返回 nil 表示**读不到**，不是「零个」。这两者差得很远：LaunchDaemon 没有窗口
-    /// 服务器连接，CoreGraphics 在那种环境下拿不到显示器列表。把读不到报成零，
-    /// 会让状态输出信誓旦旦地说错话。
+    /// 返回 nil 表示**读不到**，不是「零个」。这两者差得很远：读不到时不能推断出
+    /// 「原生 clamshell 成立」，把它报成零会让状态输出信誓旦旦地说错话。
     private static func readExternalDisplayCount() -> Int? {
+        guard hasGraphicSession() else { return nil }
+
         var count: UInt32 = 0
         guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return nil }
         if count == 0 { return nil }

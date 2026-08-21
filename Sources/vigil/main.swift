@@ -1,7 +1,7 @@
 import Foundation
 import VigilCore
 
-let version = "0.1.0"
+let version = "0.1.1"
 
 let usage = """
 vigil \(version) — 合上盖子，Mac 继续跑
